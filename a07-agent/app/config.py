@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     llm_primary_api_key: str = ""
     llm_primary_model: str = "mimo-v2.5"
     llm_light_model: str = "mimo-v2-flash"
+    # OpenAI 兼容 reasoning effort；默认不发送，Kimi K2.8 Preview 本机配置为 low
+    llm_primary_reasoning_effort: str = ""
     # ---- LLM 兜底（主力超时/限流时自动切换）----
     llm_fallback_base_url: str = "https://api.deepseek.com/v1"
     llm_fallback_api_key: str = ""

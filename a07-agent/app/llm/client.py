@@ -85,27 +85,34 @@ class LLMClient:
             )
 
         # 尝试序列：primary(tier 模型) → fallback(heavy 模型)
-        attempts: list[tuple[str, OpenAI, str]] = []
+        attempts: list[tuple[str, OpenAI, str, str]] = []
         if self._primary is not None:
             primary_model = self._cfg.llm_primary_model
             if model_tier == "light":
                 primary_model = self._cfg.llm_light_model or self._cfg.llm_primary_model
-            attempts.append((self._cfg.llm_primary.name, self._primary, primary_model))
+            attempts.append((
+                self._cfg.llm_primary.name,
+                self._primary,
+                primary_model,
+                self._cfg.llm_primary_reasoning_effort,
+            ))
         else:
             logger.warning("llm_primary_skipped reason=no_api_key")
         if self._fallback is not None:
             if model_tier == "light":
                 logger.warning("llm_light_on_fallback model=%s", self._cfg.llm_fallback_model)
-            attempts.append((self._cfg.llm_fallback.name, self._fallback, self._cfg.llm_fallback_model))
+            attempts.append((self._cfg.llm_fallback.name, self._fallback, self._cfg.llm_fallback_model, ""))
 
         last_provider, last_model, last_error = "", "", None
         retry_no = 0  # 同一次 chat() 内的总重试序号：退避跨 provider 持续指数增长，
                       # 避免主力与兜底同源故障时被密集重试
-        for provider_name, client, model in attempts:
+        for provider_name, client, model, reasoning_effort in attempts:
             for attempt in range(1, ATTEMPTS_PER_PROVIDER + 1):
                 started = time.perf_counter()
                 try:
                     kwargs: dict[str, Any] = {"model": model, "messages": messages}
+                    if reasoning_effort:
+                        kwargs["reasoning_effort"] = reasoning_effort
                     if tools:
                         kwargs["tools"] = tools
                     if response_format:
@@ -153,31 +160,39 @@ class LLMClient:
                 "或 LLM_FALLBACK_API_KEY（兜底）后重启引擎；字段样例见 .env.example"
             )
 
-        attempts: list[tuple[str, OpenAI, str]] = []
+        attempts: list[tuple[str, OpenAI, str, str]] = []
         if self._primary is not None:
             primary_model = self._cfg.llm_primary_model
             if model_tier == "light":
                 primary_model = self._cfg.llm_light_model or self._cfg.llm_primary_model
-            attempts.append((self._cfg.llm_primary.name, self._primary, primary_model))
+            attempts.append((
+                self._cfg.llm_primary.name,
+                self._primary,
+                primary_model,
+                self._cfg.llm_primary_reasoning_effort,
+            ))
         else:
             logger.warning("llm_primary_skipped reason=no_api_key")
         if self._fallback is not None:
             if model_tier == "light":
                 logger.warning("llm_light_on_fallback model=%s", self._cfg.llm_fallback_model)
-            attempts.append((self._cfg.llm_fallback.name, self._fallback, self._cfg.llm_fallback_model))
+            attempts.append((self._cfg.llm_fallback.name, self._fallback, self._cfg.llm_fallback_model, ""))
 
         last_provider, last_model, last_error = "", "", None
         retry_no = 0
-        for provider_name, client, model in attempts:
+        for provider_name, client, model, reasoning_effort in attempts:
             for attempt in range(1, ATTEMPTS_PER_PROVIDER + 1):
                 started = time.perf_counter()
                 try:
-                    stream = client.chat.completions.create(
-                        model=model,
-                        messages=messages,
-                        stream=True,
-                        stream_options={"include_usage": True},
-                    )
+                    kwargs: dict[str, Any] = {
+                        "model": model,
+                        "messages": messages,
+                        "stream": True,
+                        "stream_options": {"include_usage": True},
+                    }
+                    if reasoning_effort:
+                        kwargs["reasoning_effort"] = reasoning_effort
+                    stream = client.chat.completions.create(**kwargs)
                 except APIError as exc:  # 连接/建流阶段失败：与 chat() 同策略重试+failover
                     last_provider, last_model, last_error = provider_name, model, exc
                     logger.warning(
