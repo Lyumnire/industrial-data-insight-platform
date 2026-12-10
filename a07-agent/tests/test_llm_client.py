@@ -18,7 +18,7 @@ from app.llm.client import LLMClient, LLMNotConfiguredError
 
 _ENV_KEYS = (
     "LLM_PRIMARY_BASE_URL", "LLM_PRIMARY_API_KEY", "LLM_PRIMARY_MODEL",
-    "LLM_LIGHT_MODEL", "LLM_FALLBACK_BASE_URL", "LLM_FALLBACK_API_KEY",
+    "LLM_LIGHT_MODEL", "LLM_PRIMARY_REASONING_EFFORT", "LLM_FALLBACK_BASE_URL", "LLM_FALLBACK_API_KEY",
     "LLM_FALLBACK_MODEL",
 )
 
@@ -30,13 +30,14 @@ def _isolate_llm_env(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(name, raising=False)
 
 
-def _make_cfg() -> Settings:
+def _make_cfg(reasoning_effort: str = "") -> Settings:
     return Settings(
         _env_file=None,
         llm_primary_base_url="https://mimo.test/v1",
         llm_primary_api_key="sk-primary",
         llm_primary_model="mimo-v2.5",
         llm_light_model="mimo-v2-flash",
+        llm_primary_reasoning_effort=reasoning_effort,
         llm_fallback_base_url="https://fallback.test/v1",
         llm_fallback_api_key="sk-fallback",
         llm_fallback_model="deepseek-chat",
@@ -209,3 +210,39 @@ def test_tool_calls_extracted(monkeypatch: pytest.MonkeyPatch) -> None:
         "id": "call_1", "type": "function",
         "function": {"name": "execute_sql", "arguments": '{"sql": "SELECT 1"}'},
     }]
+
+
+def test_reasoning_effort_passthrough(monkeypatch: pytest.MonkeyPatch) -> None:
+    """配置 low 时，阻塞请求向 OpenAI 兼容端点透传 reasoning_effort。"""
+    calls = _install_fake_openai(monkeypatch, primary=_fake_response("ok"), fallback=None)
+    client = LLMClient(_make_cfg(reasoning_effort="low"))
+
+    client.chat([{"role": "user", "content": "hi"}])
+
+    assert calls["primary"][0]["reasoning_effort"] == "low"
+
+
+def test_reasoning_effort_omitted_when_blank(monkeypatch: pytest.MonkeyPatch) -> None:
+    """默认空配置不发送 reasoning_effort，避免改变其他 provider 行为。"""
+    calls = _install_fake_openai(monkeypatch, primary=_fake_response("ok"), fallback=None)
+    client = LLMClient(_make_cfg())
+
+    client.chat([{"role": "user", "content": "hi"}])
+
+    assert "reasoning_effort" not in calls["primary"][0]
+
+
+def test_stream_reasoning_effort_passthrough(monkeypatch: pytest.MonkeyPatch) -> None:
+    """配置 low 时，流式请求同样透传 reasoning_effort。"""
+    chunks = iter([
+        SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content="OK"))], usage=None),
+        SimpleNamespace(
+            choices=[],
+            usage=SimpleNamespace(prompt_tokens=1, completion_tokens=1, total_tokens=2),
+        ),
+    ])
+    calls = _install_fake_openai(monkeypatch, primary=chunks, fallback=None)
+    client = LLMClient(_make_cfg(reasoning_effort="low"))
+
+    assert list(client.chat_stream([{"role": "user", "content": "hi"}])) == ["OK"]
+    assert calls["primary"][0]["reasoning_effort"] == "low"
