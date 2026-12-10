@@ -99,6 +99,19 @@ def test_semicolon_inside_string_literal_passes() -> None:
     assert "semicolon_in_string" in out
 
 
+def test_backslash_and_escaped_backtick_before_hash_stays_identifier() -> None:
+    """BUG-036：反斜杠+成对反引号后的 # 仍在标识符内，不得误判为注释。"""
+    out = validate_sql("SELECT `\\``#;\\``#` FROM t")
+    assert "LIMIT 500" in out
+
+
+def test_comment_semicolon_after_backslash_in_identifier_rejected() -> None:
+    """BUG-036：标识符内反斜杠不得掩护后续注释中的分号绕过校验。"""
+    with pytest.raises(SQLValidationError) as excinfo:
+        validate_sql("SELECT `\\` FROM t /* ; */")
+    assert "注释内含分号" in str(excinfo.value)
+
+
 # ---- 拒绝清单：参数化，失败信息必须含原因类别 ----
 
 # (sql, 期望原因类别)。类别与 validator 抛错前缀一一对应。
@@ -122,6 +135,7 @@ _REJECT_CASES: list[tuple[str, str]] = [
     # 注释内藏分号（解析为单条合法 SELECT，需词法扫描兜底）
     ("SELECT 1 /* ; DROP TABLE t */", "注释内含分号"),
     ("SELECT 1 -- ; DELETE FROM t", "注释内含分号"),
+    ("SELECT `a``b` FROM t /* ; */", "注释内含分号"),
     # 非查询语句（SHOW/SET 等，根节点非 SELECT/UNION）
     ("SHOW TABLES", "非查询语句"),
     ("SET NAMES utf8mb4", "非查询语句"),

@@ -88,15 +88,22 @@ def _comment_hides_semicolon(sql: str) -> bool:
 
 
 def _skip_quoted(sql: str, start: int, quote: str) -> int:
-    """返回引号闭合位置之后的小标；未闭合则返回串尾（交给 parse 报语法错）。"""
+    """返回引号闭合位置之后的小标；未闭合则返回串尾（交给 parse 报语法错）。
+
+    MySQL 字符串支持反斜杠转义，三类定界符均支持成对转义；反引号标识符
+    不把反斜杠当作转义符（BUG-036）。
+    """
     i = start + 1
     n = len(sql)
     while i < n:
         ch = sql[i]
-        if ch == "\\":
+        if ch == "\\" and quote != "`":
             i += 2
             continue
         if ch == quote:
+            if i + 1 < n and sql[i + 1] == quote:
+                i += 2
+                continue
             return i + 1
         i += 1
     return n
